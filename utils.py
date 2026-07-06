@@ -190,3 +190,60 @@ def delete_trip_cascade(trip_id, trip_name):
         st.rerun()
     except Exception as e:
         st.error(f"完全削除中にエラーが発生しました: {e}")
+
+def add_shared_expense(trip_id, exp_date, item_name, total_amount, paid_by, participants_str, my_name):
+    ws = get_worksheet_object("shared_expenses")
+    s_id = str(uuid.uuid4())[:8]
+    date_str = str(exp_date) if exp_date else datetime.now().strftime("%Y-%m-%d")
+    
+    # 参加者リストの整形
+    participants = [p.strip() for p in participants_str.split(",") if p.strip()]
+    if not participants:
+        st.error("参加者を1人以上指定してください。")
+        return
+        
+    participants_json = ",".join(participants)
+    new_row = [s_id, trip_id, date_str, item_name, total_amount, paid_by, participants_json, "Unsettled"]
+    execute_with_retry(ws.append_row, new_row)
+    
+    # 自身の負担分を個人支出に連携するロジック
+    if my_name in participants:
+        split_count = len(participants)
+        my_amount = int(total_amount / split_count)
+        
+        # 個人支出の備考欄に割り勘の元情報を記載
+        detail_msg = f"割り勘総額: ¥{total_amount:,} (建替者: {paid_by}, 参加者: {participants_json})"
+        my_item_name = f"割り勘分: {item_name}"
+        
+        # 個人支出シート(expenses)への自動登録
+        ws_exp = get_worksheet_object("expenses")
+        e_id = str(uuid.uuid4())
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        
+        # 満足度は0(未評価)、カテゴリは雑費として初期登録
+        exp_row = [e_id, trip_id, ts, "雑費", my_item_name, my_amount, 0, detail_msg, date_str, "FALSE"]
+        execute_with_retry(ws_exp.append_row, exp_row)
+        
+    clear_all_caches()
+    st.toast(f"割り勘データ '{item_name}' を記録しました。")
+    time.sleep(1)
+    st.rerun()
+
+def settle_all_shared_expenses(trip_id):
+    ws = get_worksheet_object("shared_expenses")
+    try:
+        all_records = ws.get_all_records()
+        if not all_records:
+            return
+        
+        # 対象旅行かつ未精算の行を精算済みに更新
+        for idx, row in enumerate(all_records, start=2):
+            if row['trip_id'] == trip_id and row['status'] == "Unsettled":
+                ws.update_cell(idx, 8, "Settled")
+                
+        clear_all_caches()
+        st.success("すべての割り勘データを精算済みに更新しました。")
+        time.sleep(1)
+        st.rerun()
+    except Exception as e:
+        st.error(f"精算処理エラー: {e}")
